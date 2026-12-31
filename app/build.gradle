@@ -1,0 +1,125 @@
+plugins {
+    id 'com.android.application'
+}
+
+def localProps = new Properties()
+def localFile = rootProject.file("local.properties")
+if (localFile.exists()) {
+    localFile.withInputStream { localProps.load(it) }
+}
+
+def ksProps = new Properties()
+def ksFile = rootProject.file("keystore.properties")
+if (ksFile.exists()) {
+    ksFile.withInputStream { ksProps.load(it) }
+}
+
+def verFile = rootProject.file("version.properties")
+def verProps = new Properties()
+if (verFile.exists()) {
+    verFile.withInputStream { verProps.load(it) }
+}
+int currentBuild = (verProps.getProperty("BUILD_NUMBER") ?: "0").toInteger()
+def isReleaseTask = gradle.startParameter.taskNames.any { it.toLowerCase().contains("release") }
+if (isReleaseTask) {
+    currentBuild += 1
+    verProps.setProperty("BUILD_NUMBER", currentBuild.toString())
+    verFile.withOutputStream { verProps.store(it, "Auto-incremented build number") }
+} else if (currentBuild == 0) {
+    currentBuild = 1
+}
+String appVersionName = "1.0.${currentBuild}"
+String apkBaseName = "USBMicroscopeCam-v${appVersionName}"
+
+android {
+    namespace 'io.github.usbmicroscopecam'
+    compileSdk 34
+    ndkVersion '26.3.11579264'
+
+    defaultConfig {
+        applicationId "io.github.usbmicroscopecam"
+        minSdk 26
+        targetSdk 34
+        versionCode currentBuild
+        versionName appVersionName
+
+        ndk {
+            abiFilters 'arm64-v8a'
+        }
+        externalNativeBuild {
+            cmake {
+                cppFlags "-std=c++17 -O2 -Wall"
+                arguments "-DANDROID_STL=c++_shared",
+                          "-DFFMPEG_DIR=${localProps.getProperty('ffmpeg.dir', '')}",
+                          "-DFFMPEG_DEPS_DIR=${localProps.getProperty('ffmpeg.deps.dir', '')}",
+                          "-DFFMPEG_PREFIX_DIR=${localProps.getProperty('ffmpeg.prefix.dir', '')}"
+            }
+        }
+    }
+
+    signingConfigs {
+        release {
+            if (ksProps.getProperty('storeFile')) {
+                storeFile file(ksProps.getProperty('storeFile'))
+                storePassword ksProps.getProperty('storePassword')
+                keyAlias ksProps.getProperty('keyAlias')
+                keyPassword ksProps.getProperty('keyPassword')
+                enableV1Signing true
+                enableV2Signing true
+                enableV3Signing true
+            }
+        }
+    }
+
+    buildTypes {
+        release {
+            minifyEnabled false
+            shrinkResources false
+            signingConfig signingConfigs.release
+        }
+        debug {
+            signingConfig signingConfigs.release
+        }
+    }
+
+    compileOptions {
+        sourceCompatibility JavaVersion.VERSION_17
+        targetCompatibility JavaVersion.VERSION_17
+    }
+
+    externalNativeBuild {
+        cmake {
+            path file('src/main/cpp/CMakeLists.txt')
+            version '3.22.1'
+        }
+    }
+
+    applicationVariants.all { variant ->
+        variant.outputs.all { output ->
+            outputFileName = "${apkBaseName}.apk"
+        }
+    }
+}
+
+tasks.register('copyReleaseApkToWindows') {
+    doLast {
+        def winDirPath = localProps.getProperty('win.out.dir', '')
+        if (!winDirPath) return
+        def winDir = file(winDirPath)
+        if (!winDir.exists()) winDir.mkdirs()
+        def apkFile = file("${buildDir}/outputs/apk/release/${apkBaseName}.apk")
+        if (apkFile.exists()) {
+            copy {
+                from apkFile
+                into winDir
+            }
+            println "Copied signed APK to: ${winDir}/${apkBaseName}.apk"
+        }
+    }
+}
+
+afterEvaluate {
+    tasks.named('assembleRelease').configure {
+        finalizedBy('copyReleaseApkToWindows')
+    }
+}

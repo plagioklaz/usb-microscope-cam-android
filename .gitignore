@@ -1,0 +1,11 @@
+local.properties
+keystore.properties
+*.jks
+*.keystore
+version.properties
+.gradle/
+build/
+app/build/
+app/.cxx/
+*.apk
+*.aab
